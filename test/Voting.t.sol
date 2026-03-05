@@ -15,26 +15,23 @@ contract VotingTest is Test {
     uint64 start;
     uint64 end;
 
+    // Manual setup path: addProposal + allowlist + openElection
     function setUp() public {
         vm.prank(owner);
-        voting = new Voting();
+        voting = new Voting(owner);
 
-        // Draft: add proposals
         vm.startPrank(owner);
         voting.addProposal("Alice");
         voting.addProposal("Bob");
 
-        // Allowlist voters
         voting.allowVoter(user1);
         voting.allowVoter(user2);
 
-        // Open election with a time window
         start = uint64(block.timestamp + 10);
         end = uint64(block.timestamp + 1000);
         voting.openElection(start, end);
         vm.stopPrank();
 
-        // Move time into the voting window
         vm.warp(start + 1);
     }
 
@@ -59,10 +56,23 @@ contract VotingTest is Test {
         voting.vote(0);
     }
 
-    function test_Revert_VoteBeforeStart() public {
-        // fresh deployment to control timing precisely
+    function test_Revert_CannotAllowVoterAfterOpen() public {
+        address newVoter = address(0x3333);
+
         vm.prank(owner);
-        Voting v = new Voting();
+        vm.expectRevert(Voting.AllowlistLocked.selector);
+        voting.allowVoter(newVoter);
+    }
+
+    function test_Revert_CannotRemoveVoterAfterOpen() public {
+        vm.prank(owner);
+        vm.expectRevert(Voting.AllowlistLocked.selector);
+        voting.removeVoter(user1);
+    }
+
+    function test_Revert_VoteBeforeStart() public {
+        vm.prank(owner);
+        Voting v = new Voting(owner);
 
         vm.startPrank(owner);
         v.addProposal("Alice");
@@ -73,14 +83,12 @@ contract VotingTest is Test {
         v.openElection(s, e);
         vm.stopPrank();
 
-        // we are still before start time
         vm.prank(user1);
         vm.expectRevert(Voting.ElectionNotOpen.selector);
         v.vote(0);
     }
 
     function test_Revert_VoteAfterEnd() public {
-        // move beyond end time
         vm.warp(end + 1);
 
         vm.prank(user1);
@@ -110,7 +118,6 @@ contract VotingTest is Test {
     }
 
     function test_CloseElection_AfterEndStopsVoting() public {
-        // move beyond end time then close
         vm.warp(end + 1);
 
         vm.prank(owner);
@@ -123,23 +130,20 @@ contract VotingTest is Test {
 
     function test_Revert_EmptyProposalName() public {
         vm.prank(owner);
-        Voting v = new Voting();
+        Voting v = new Voting(owner);
 
-        vm.startPrank(owner);
+        vm.prank(owner);
         vm.expectRevert(Voting.EmptyProposalName.selector);
         v.addProposal("");
-        vm.stopPrank();
     }
 
     function test_Winner_TiePicksLowestId() public {
-        // user1 votes Alice (0), user2 votes Bob (1)
         vm.prank(user1);
         voting.vote(0);
 
         vm.prank(user2);
         voting.vote(1);
 
-        // Tie: both have 1 vote. Rule: lowest proposalId wins.
         (uint256 winId, uint256 winVotes) = voting.winner();
         assertEq(winVotes, 1);
         assertEq(winId, 0);
@@ -157,8 +161,6 @@ contract VotingTest is Test {
         assertEq(winVotes, 2);
     }
 
-    // -------- Access control tests (important) --------
-
     function test_Revert_NonOwnerCannotAddProposal() public {
         vm.prank(user1);
         vm.expectRevert(Voting.NotOwner.selector);
@@ -167,7 +169,7 @@ contract VotingTest is Test {
 
     function test_Revert_NonOwnerCannotOpenElection() public {
         vm.prank(owner);
-        Voting v = new Voting();
+        Voting v = new Voting(owner);
 
         vm.startPrank(owner);
         v.addProposal("Alice");
@@ -188,18 +190,115 @@ contract VotingTest is Test {
         voting.closeElection();
     }
 
-    function test_Revert_CannotAllowVoterAfterOpen() public {
-    address newVoter = address(0x3333);
+    // =========================================================
+    // Atomic setup tests: setupAndOpen
+    // =========================================================
 
-    vm.prank(owner);
-    vm.expectRevert(Voting.AllowlistLocked.selector);
-    voting.allowVoter(newVoter);
-}
+    function test_SetupAndOpen_WorksAndLocksAllowlist() public {
+        vm.prank(owner);
+        Voting v = new Voting(owner);
 
-function test_Revert_CannotRemoveVoterAfterOpen() public {
-    // user1 was allowlisted in setUp, try removing after open
-    vm.prank(owner);
-    vm.expectRevert(Voting.AllowlistLocked.selector);
-    voting.removeVoter(user1);
-}
+        string[] memory names = new string[](2);
+        names[0] = "Yes";
+        names[1] = "No";
+
+        address[] memory voters = new address[](2);
+        voters[0] = user1;
+        voters[1] = user2;
+
+        uint64 s = uint64(block.timestamp + 10);
+        uint64 e = uint64(block.timestamp + 1000);
+
+        vm.prank(owner);
+        v.setupAndOpen(names, voters, s, e);
+
+        assertEq(v.proposalCount(), 2);
+        assertTrue(v.allowedVoter(user1));
+        assertTrue(v.allowedVoter(user2));
+        assertTrue(v.allowlistLocked());
+        assertEq(uint256(v.status()), uint256(Voting.Status.Open));
+
+        vm.warp(s + 1);
+
+        vm.prank(user1);
+        v.vote(0);
+
+        (, uint256 votes) = v.getProposal(0);
+        assertEq(votes, 1);
+    }
+
+    function test_Revert_SetupAndOpen_OnlyOnce() public {
+        vm.prank(owner);
+        Voting v = new Voting(owner);
+
+        string[] memory names = new string[](1);
+        names[0] = "Alice";
+
+        address[] memory voters = new address[](1);
+        voters[0] = user1;
+
+        uint64 s = uint64(block.timestamp + 10);
+        uint64 e = uint64(block.timestamp + 1000);
+
+        vm.prank(owner);
+        v.setupAndOpen(names, voters, s, e);
+
+        vm.prank(owner);
+        vm.expectRevert(Voting.AlreadyInitialized.selector);
+        v.setupAndOpen(names, voters, s, e);
+    }
+
+    function test_Revert_SetupAndOpen_EmptyProposalName() public {
+        vm.prank(owner);
+        Voting v = new Voting(owner);
+
+        string[] memory names = new string[](1);
+        names[0] = "";
+
+        address[] memory voters = new address[](1);
+        voters[0] = user1;
+
+        uint64 s = uint64(block.timestamp + 10);
+        uint64 e = uint64(block.timestamp + 1000);
+
+        vm.prank(owner);
+        vm.expectRevert(Voting.EmptyProposalName.selector);
+        v.setupAndOpen(names, voters, s, e);
+    }
+
+    function test_Revert_SetupAndOpen_InvalidTimeWindow() public {
+        vm.prank(owner);
+        Voting v = new Voting(owner);
+
+        string[] memory names = new string[](1);
+        names[0] = "Alice";
+
+        address[] memory voters = new address[](1);
+        voters[0] = user1;
+
+        uint64 s = uint64(block.timestamp + 100);
+        uint64 e = uint64(block.timestamp + 50);
+
+        vm.prank(owner);
+        vm.expectRevert(Voting.InvalidTimeWindow.selector);
+        v.setupAndOpen(names, voters, s, e);
+    }
+
+    function test_Revert_SetupAndOpen_NonOwnerNonFactory() public {
+        vm.prank(owner);
+        Voting v = new Voting(owner);
+
+        string[] memory names = new string[](1);
+        names[0] = "Alice";
+
+        address[] memory voters = new address[](1);
+        voters[0] = user1;
+
+        uint64 s = uint64(block.timestamp + 10);
+        uint64 e = uint64(block.timestamp + 1000);
+
+        vm.prank(attacker);
+        vm.expectRevert(Voting.NotOwner.selector);
+        v.setupAndOpen(names, voters, s, e);
+    }
 }
