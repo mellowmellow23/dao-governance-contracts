@@ -2,8 +2,8 @@
 pragma solidity ^0.8.20;
 
 import "forge-std/Test.sol";
-import "../src/VotingFactory.sol";
-import "../src/Voting.sol";
+import "../contracts/VotingFactory.sol";
+import "../contracts/Voting.sol";
 
 contract VotingFactoryTest is Test {
     VotingFactory factory;

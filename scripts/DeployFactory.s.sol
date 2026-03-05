@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 import "forge-std/Script.sol";
-import "../src/VotingFactory.sol";
+import "../contracts/VotingFactory.sol";
 
 contract DeployFactory is Script {
     function run() external returns (VotingFactory factory) {
