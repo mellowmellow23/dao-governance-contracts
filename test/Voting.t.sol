@@ -187,4 +187,19 @@ contract VotingTest is Test {
         vm.expectRevert(Voting.NotOwner.selector);
         voting.closeElection();
     }
+
+    function test_Revert_CannotAllowVoterAfterOpen() public {
+    address newVoter = address(0x3333);
+
+    vm.prank(owner);
+    vm.expectRevert(Voting.AllowlistLocked.selector);
+    voting.allowVoter(newVoter);
+}
+
+function test_Revert_CannotRemoveVoterAfterOpen() public {
+    // user1 was allowlisted in setUp, try removing after open
+    vm.prank(owner);
+    vm.expectRevert(Voting.AllowlistLocked.selector);
+    voting.removeVoter(user1);
+}
 }
