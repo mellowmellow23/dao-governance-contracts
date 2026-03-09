@@ -12,3 +12,4 @@ broadcast/
 *.swp
 .vscode/
 .idea/
+node_modules

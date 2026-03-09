@@ -24,6 +24,15 @@ Each Election contract manages:
 • deterministic winner selection  
 • extensive test coverage (29 tests)
 
+## Testing
+
+This project uses Foundry for smart contract testing.
+
+Run tests with:
+
+```bash
+forge test
+
 ## Deployment
 
 Sepolia Factory:

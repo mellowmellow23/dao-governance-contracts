@@ -1,109 +1,122 @@
-# Security
+# Smart Contract Security Notes
 
-## Threat Model
-This contract is designed for educational use and simple voting. It assumes:
-- owner/admin is trusted to create proposals and manage election timing
-- voters are normal EOAs (externally owned accounts)
-- no token transfers are involved in v1
+This document summarizes the main security considerations for the DAO Governance smart contracts.
 
----
+## Contracts
 
-## Security Goals
-- prevent double voting
-- prevent invalid proposal votes
-- prevent unauthorized admin actions
-- prevent voting outside election period
-- avoid unbounded loops and gas DoS
-- ensure results can be read reliably
+- `VotingFactory.sol`
+- `Voting.sol`
+
+## Overview
+
+The system uses a factory pattern where each election is deployed as an isolated `Voting` contract.
+
+This design improves separation between elections and reduces interference between governance instances.
 
 ---
 
-## Key Risks and Mitigations
+## Security Properties
 
-### 1) Double Voting
-**Risk:** A voter votes more than once.
-**Mitigation:** `hasVoted[msg.sender]` mapping checked before recording vote.
+### 1. One Election Per Contract
 
-Tests:
-- voting twice should revert
+Each election is deployed as its own contract instance through `VotingFactory`.
 
----
+This isolates storage and lifecycle logic between elections.
 
-### 2) Voting When Election Is Closed or Not Started
-**Risk:** Votes cast outside allowed period.
-**Mitigation:** enforce `status == Open` using modifier `whenOpen`.
+### 2. Owner-Based Administration
 
-Tests:
-- vote in Draft should revert
-- vote after Closed should revert
+Each election has a fixed owner set at deployment.
 
----
+Only the owner can:
 
-### 3) Invalid Proposal ID
-**Risk:** voting for an out-of-range proposal index.
-**Mitigation:** `proposalId < proposals.length` check.
+- add proposals
+- manage voter allowlist
+- open the election
+- close the election
 
-Tests:
-- invalid proposal should revert
+This is enforced through access control checks.
 
----
+### 3. Voter Allowlist
 
-### 4) Proposal Tampering After Voting Begins
-**Risk:** owner adds/removes proposals after voting starts.
-**Mitigation:** only allow `addProposal` in Draft state.
+Voting is restricted to explicitly approved addresses.
 
-Tests:
-- addProposal after Open should revert
+Unauthorized wallets cannot vote.
 
----
+### 4. One Vote Per Wallet
 
-### 5) Gas Denial of Service (DoS)
-**Risk:** results become impossible to compute due to huge arrays.
-**Mitigation:**
-- do not store arrays of voters
-- avoid loops over voters
-- only loop over proposals (bounded by admin policy)
+The contract prevents double voting using:
 
-Note:
-- winner() loops over proposals. If owner adds 50k proposals, that’s on the owner.
-- keep proposal count reasonable.
+- `hasVoted`
+- `votedFor`
 
----
+Each wallet can only cast one vote.
 
-### 6) Reentrancy
-**Risk:** reentrant calls manipulate state.
-**Mitigation:** v1 has no external calls in `vote()`, so reentrancy is not applicable.
+### 5. Time Window Enforcement
 
-If future versions introduce token transfers or external calls:
-- use Checks-Effects-Interactions
-- consider ReentrancyGuard
+Voting is only allowed between:
 
----
+- `startTime`
+- `endTime`
 
-### 7) Sybil Attacks
-**Risk:** one person uses multiple wallets to vote many times.
-**Status:** not solved in v1 (this is a core limitation of permissionless voting).
-**Future mitigations:**
-- allowlist (admin-managed voters)
-- token-weighted voting
-- proof-of-personhood systems
-- NFT membership
+Votes before the start or after the end revert.
+
+### 6. Immutable Election Ownership
+
+The owner is set in the constructor and cannot be changed.
+
+This reduces administrative ambiguity after deployment.
+
+### 7. Proposal Integrity
+
+Proposals are configured before the election opens.
+
+Once opened, governance setup becomes fixed and cannot be changed arbitrarily.
+
+### 8. Isolated Factory Tracking
+
+The factory tracks:
+
+- total election count
+- election by id
+- elections created by owner
+
+This improves discoverability without merging election state into one contract.
 
 ---
 
-## Recommended Testing Checklist
-- onlyOwner restrictions
-- state transitions (Draft -> Open -> Closed)
-- vote reverts when not Open
-- vote reverts if already voted
-- vote reverts if invalid proposal
-- winner returns correct proposalId
-- events emitted correctly
+## Risks / Limitations
+
+### 1. No Formal Audit
+
+These contracts have **not** been formally audited.
+
+They should be treated as experimental unless independently reviewed.
+
+### 2. No Quorum Yet
+
+The current voting model determines a winner based on highest vote count.
+
+It does not yet enforce a minimum turnout threshold.
+
+### 3. No Delegation
+
+Voting rights are direct only.
+
+No delegated voting is implemented.
+
+### 4. No Upgradeability
+
+Contracts are deployed as standard immutable contracts.
+
+This keeps behavior predictable but means fixes require redeployment.
 
 ---
 
-## Audit Notes / Questions to Ask
-- Who is allowed to vote (anyone vs allowlist)?
-- How many proposals are expected (bounded)?
-- Is admin trusted (can admin manipulate start/end)?
-- Should voting be time-based to reduce admin control?
+## Recommended Future Improvements
+
+- quorum enforcement
+- turnout tracking
+- delegated voting
+- role-based election creation
+- multi-admin support
+- formal security review
